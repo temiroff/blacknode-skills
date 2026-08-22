@@ -55,6 +55,8 @@ def test_follow_person_ros2_nodes_registered_with_category():
     assert _NODE_REGISTRY["ROS2PublishJointState"]._bn_live_capable is True
     assert _NODE_REGISTRY["ROS2SubscribeJointState"]._bn_live_capable is True
     assert _NODE_REGISTRY["ROS2JointController"]._bn_live_capable is True
+    assert "normalized_joints" in _NODE_REGISTRY["ROS2LeaderFollower"]._bn_inputs
+    assert "normalized_joints" in _NODE_REGISTRY["ROS2JointController"]._bn_inputs
     for legacy_name in (
         "ROS2JointStatePublish",
         "ROS2JointSubscribe",
@@ -667,6 +669,267 @@ def test_leader_follower_blocks_same_usb_device(monkeypatch):
 
     assert result["commanded"] is False
     assert "same USB device" in result["report"]
+
+
+def test_leader_follower_clamps_released_source_to_follower_limits(monkeypatch):
+    class FakeSession:
+        def __init__(self, pose, config):
+            self.pose = pose
+            self.config = config
+            self.published = []
+
+        def snapshot(self):
+            return self.pose, self.config, 0.01
+
+        def wait_for_pose(self, timeout):
+            return self.pose
+
+        def wait_for_config(self, timeout):
+            return self.config
+
+        def publish(self, pose):
+            self.published.append(dict(pose))
+
+    leader_session = FakeSession(
+        {"gripper": math.radians(-103.62)},
+        {
+            "torque_enabled": False,
+            "joints": {
+                "gripper": {
+                    "lower": math.radians(2.91),
+                    "upper": math.radians(102.91),
+                },
+            },
+        },
+    )
+    follower_session = FakeSession(
+        {"gripper": math.radians(50.0)},
+        {
+            "torque_enabled": True,
+            "commands_allowed": True,
+            "joints": {
+                "gripper": {
+                    "lower": math.radians(2.91),
+                    "upper": math.radians(125.50),
+                },
+            },
+        },
+    )
+
+    def acquire(*signature, **kwargs):
+        return leader_session if signature[2].startswith("/leader/") else follower_session
+
+    monkeypatch.setattr(leader_follower_runtime, "_resolve_transport", lambda ctx: "rosbridge")
+    monkeypatch.setattr(rb, "acquire_joint_stream", acquire)
+    monkeypatch.setattr(rb, "release_joint_stream", lambda *args, **kwargs: None)
+    item = {
+        "leader_session": None,
+        "follower_session": None,
+        "leader_signature": None,
+        "follower_signature": None,
+    }
+    result = leader_follower_runtime._leader_follower_step(item, {
+        "armed": True,
+        "leader_robot": {
+            "state_topic": "/leader/joint_states",
+            "command_topic": "/leader/joint_commands",
+            "config_topic": "/leader/joint_config",
+            "driver": {"hardware_id": "LEADER", "calibration_path": "leader.json"},
+        },
+        "follower_robot": {
+            "state_topic": "/follower/joint_states",
+            "command_topic": "/follower/joint_commands",
+            "config_topic": "/follower/joint_config",
+            "driver": {"hardware_id": "FOLLOWER", "calibration_path": "follower.json"},
+        },
+        "require_calibration": True,
+        "require_leader_released": True,
+        "tracking_mode": "direct",
+    })
+
+    assert result["commanded"] is True
+    assert result["target"]["gripper"] == pytest.approx(2.91)
+    assert result["clamped"] == ["gripper"]
+    assert follower_session.published[-1]["gripper"] == pytest.approx(math.radians(2.91))
+
+
+def test_leader_follower_normalizes_calibrated_range_joints(monkeypatch):
+    class FakeSession:
+        def __init__(self, pose, config):
+            self.pose = pose
+            self.config = config
+            self.published = []
+
+        def snapshot(self):
+            return self.pose, self.config, 0.01
+
+        def wait_for_pose(self, timeout):
+            return self.pose
+
+        def wait_for_config(self, timeout):
+            return self.config
+
+        def publish(self, pose):
+            self.published.append(dict(pose))
+
+    leader_session = FakeSession(
+        {
+            "shoulder_pan": math.radians(30.0),
+            "gripper": math.radians(102.91),
+        },
+        {
+            "torque_enabled": False,
+            "joints": {
+                "shoulder_pan": {
+                    "lower": math.radians(-90.0),
+                    "upper": math.radians(90.0),
+                },
+                "gripper": {
+                    "lower": math.radians(2.91),
+                    "upper": math.radians(102.91),
+                },
+            },
+        },
+    )
+    follower_session = FakeSession(
+        {"shoulder_pan": 0.0, "gripper": math.radians(50.0)},
+        {
+            "torque_enabled": True,
+            "commands_allowed": True,
+            "joints": {
+                "shoulder_pan": {
+                    "lower": math.radians(-120.0),
+                    "upper": math.radians(120.0),
+                },
+                "gripper": {
+                    "lower": math.radians(2.91),
+                    "upper": math.radians(125.50),
+                },
+            },
+        },
+    )
+
+    def acquire(*signature, **kwargs):
+        return leader_session if signature[2].startswith("/leader/") else follower_session
+
+    monkeypatch.setattr(leader_follower_runtime, "_resolve_transport", lambda ctx: "rosbridge")
+    monkeypatch.setattr(rb, "acquire_joint_stream", acquire)
+    monkeypatch.setattr(rb, "release_joint_stream", lambda *args, **kwargs: None)
+    item = {
+        "leader_session": None,
+        "follower_session": None,
+        "leader_signature": None,
+        "follower_signature": None,
+    }
+    ctx = {
+        "armed": True,
+        "leader_robot": {
+            "state_topic": "/leader/joint_states",
+            "command_topic": "/leader/joint_commands",
+            "config_topic": "/leader/joint_config",
+            "driver": {"hardware_id": "LEADER", "calibration_path": "leader.json"},
+        },
+        "follower_robot": {
+            "state_topic": "/follower/joint_states",
+            "command_topic": "/follower/joint_commands",
+            "config_topic": "/follower/joint_config",
+            "driver": {"hardware_id": "FOLLOWER", "calibration_path": "follower.json"},
+        },
+        "normalized_joints": ["gripper"],
+        "require_calibration": True,
+        "require_leader_released": True,
+        "tracking_mode": "direct",
+    }
+
+    closed = leader_follower_runtime._leader_follower_step(item, ctx)
+    assert closed["target"]["shoulder_pan"] == pytest.approx(30.0)
+    assert closed["target"]["gripper"] == pytest.approx(125.50)
+    assert follower_session.published[-1]["gripper"] == pytest.approx(math.radians(125.50))
+    assert item["sample"]["normalized_joints"] == ["gripper"]
+    assert "Calibration-normalized 1 range joint" in closed["report"]
+
+    leader_session.pose["gripper"] = math.radians(52.91)
+    midpoint = leader_follower_runtime._leader_follower_step(item, ctx)
+    assert midpoint["target"]["gripper"] == pytest.approx((2.91 + 125.50) / 2.0)
+
+    leader_session.pose["gripper"] = math.radians(2.91)
+    opened = leader_follower_runtime._leader_follower_step(item, ctx)
+    assert opened["target"]["gripper"] == pytest.approx(2.91)
+
+
+def test_leader_follower_blocks_normalized_joint_without_both_ranges(monkeypatch):
+    class FakeSession:
+        def __init__(self, pose, config):
+            self.pose = pose
+            self.config = config
+            self.published = []
+
+        def snapshot(self):
+            return self.pose, self.config, 0.01
+
+        def wait_for_pose(self, timeout):
+            return self.pose
+
+        def wait_for_config(self, timeout):
+            return self.config
+
+        def publish(self, pose):
+            self.published.append(dict(pose))
+
+    leader_session = FakeSession(
+        {"gripper": math.radians(50.0)},
+        {"torque_enabled": False, "joints": {}},
+    )
+    follower_session = FakeSession(
+        {"gripper": math.radians(50.0)},
+        {
+            "torque_enabled": False,
+            "commands_allowed": False,
+            "joints": {
+                "gripper": {
+                    "lower": math.radians(2.91),
+                    "upper": math.radians(125.50),
+                },
+            },
+        },
+    )
+
+    def acquire(*signature, **kwargs):
+        return leader_session if signature[2].startswith("/leader/") else follower_session
+
+    monkeypatch.setattr(leader_follower_runtime, "_resolve_transport", lambda ctx: "rosbridge")
+    monkeypatch.setattr(rb, "acquire_joint_stream", acquire)
+    monkeypatch.setattr(rb, "release_joint_stream", lambda *args, **kwargs: None)
+    item = {
+        "leader_session": None,
+        "follower_session": None,
+        "leader_signature": None,
+        "follower_signature": None,
+    }
+    result = leader_follower_runtime._leader_follower_step(item, {
+        "armed": True,
+        "leader_robot": {
+            "state_topic": "/leader/joint_states",
+            "command_topic": "/leader/joint_commands",
+            "config_topic": "/leader/joint_config",
+            "driver": {"hardware_id": "LEADER", "calibration_path": "leader.json"},
+        },
+        "follower_robot": {
+            "state_topic": "/follower/joint_states",
+            "command_topic": "/follower/joint_commands",
+            "config_topic": "/follower/joint_config",
+            "control_topic": "/follower/robot_control",
+            "driver": {"hardware_id": "FOLLOWER", "calibration_path": "follower.json"},
+        },
+        "normalized_joints": ["gripper"],
+        "require_calibration": True,
+        "require_leader_released": True,
+        "tracking_mode": "direct",
+    })
+
+    assert result["commanded"] is False
+    assert "leader gripper has no calibrated safe range" in result["report"]
+    assert follower_session.published == []
 
 
 def test_leader_follower_uses_native_joint_streams(monkeypatch):

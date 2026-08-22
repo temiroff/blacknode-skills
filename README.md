@@ -18,7 +18,12 @@ All components are opt-in. `follow-person` remains a deprecated alias for `follo
 
 The ROS 2 adapter includes templates for local-camera following, ROS-camera following, SO-ARM leader/follower setups, and independently deployable leader and follower graphs. Start the publisher or leader first, then the subscriber or follower.
 
-The follower begins disarmed. Motion starts only after explicit authorization and stops when joint state or source detections become stale. Skill nodes request motion through `blacknode-motion`; they do not call physical drivers directly.
+The follower begins disarmed. Motion starts only after explicit authorization and stops when joint state or source detections become stale. Leader/follower control also blocks a source joint that reports outside the leader's calibrated limits instead of clamping that invalid reading into a follower endpoint. Skill nodes request motion through `blacknode-motion`; they do not call physical drivers directly.
+
+Leader/follower graphs may list range-style controls in `normalized_joints`.
+Those joints map by calibrated travel fraction, while revolute arm joints keep
+direct-angle tracking. The controller blocks normalized mapping when either
+robot is missing a safe range.
 
 ## Install and verify
 

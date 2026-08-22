@@ -561,6 +561,38 @@ def _leader_follower_step(item: dict[str, Any], ctx: dict[str, Any]) -> dict[str
     if not follower_config:
         follower_config = follower_session.wait_for_config(0.5)
 
+    joint_map = ctx.get("joint_map") if isinstance(ctx.get("joint_map"), dict) else {}
+    mapping = {str(src): str(dst) for src, dst in joint_map.items()} if joint_map else {
+        name: name for name in leader_pose_rad if name in follower_pose_rad
+    }
+
+    requested_normalized = ctx.get("normalized_joints")
+    normalized_joints = {
+        str(name).strip()
+        for name in requested_normalized
+        if str(name).strip()
+    } if isinstance(requested_normalized, (list, tuple, set)) else set()
+    leader_limits = session_runtime.limits_radians(leader_config)
+    limits = session_runtime.limits_radians(follower_config)
+    normalized_issues: list[str] = []
+    for source, destination in mapping.items():
+        if source not in normalized_joints:
+            continue
+        if source not in leader_limits:
+            normalized_issues.append(f"leader {source} has no calibrated safe range")
+        if destination not in limits:
+            normalized_issues.append(f"follower {destination} has no calibrated safe range")
+    if normalized_issues:
+        return _leader_follower_result(
+            running=True,
+            armed=armed,
+            live=True,
+            report=(
+                "BLOCKED: calibration-normalized mapping requires complete ranges: "
+                + "; ".join(normalized_issues)
+            ),
+        )
+
     follower_torque = follower_config.get("torque_enabled")
     if follower_torque is not None and bool(follower_torque) != armed:
         last_error = str(follower_config.get("last_error") or "").strip()
@@ -598,18 +630,14 @@ def _leader_follower_step(item: dict[str, Any], ctx: dict[str, Any]) -> dict[str
     units = "degrees"
     leader_pose = {name: math.degrees(value) for name, value in leader_pose_rad.items()}
     follower_pose = {name: math.degrees(value) for name, value in follower_pose_rad.items()}
-    joint_map = ctx.get("joint_map") if isinstance(ctx.get("joint_map"), dict) else {}
-    mapping = {str(src): str(dst) for src, dst in joint_map.items()} if joint_map else {
-        name: name for name in leader_pose_rad if name in follower_pose_rad
-    }
     scales = ctx.get("scale") if isinstance(ctx.get("scale"), dict) else {}
     offsets = ctx.get("offset_deg") if isinstance(ctx.get("offset_deg"), dict) else {}
-    limits = session_runtime.limits_radians(follower_config)
     target_rad = dict(follower_pose_rad)
     target: dict[str, float] = {}
     leader_display: dict[str, float] = {}
     follower_display: dict[str, float] = {}
     clamped: list[str] = []
+    normalized_applied: list[str] = []
     tracking_mode = str(ctx.get("tracking_mode") or "direct").strip().lower()
     if tracking_mode not in {"bounded", "direct"}:
         tracking_mode = "bounded"
@@ -622,7 +650,29 @@ def _leader_follower_step(item: dict[str, Any], ctx: dict[str, Any]) -> dict[str
             continue
         scale = _finite_float(scales.get(source))
         offset = _finite_float(offsets.get(source))
-        desired = leader_pose_rad[source] * (1.0 if scale is None else scale) + math.radians(0.0 if offset is None else offset)
+        mapped_source = leader_pose_rad[source]
+        if source in normalized_joints:
+            leader_lower, leader_upper = leader_limits[source]
+            follower_lower, follower_upper = limits[destination]
+            leader_span = leader_upper - leader_lower
+            follower_span = follower_upper - follower_lower
+            if leader_span <= 1e-9 or follower_span <= 1e-9:
+                return _leader_follower_result(
+                    running=True,
+                    armed=armed,
+                    live=True,
+                    report=(
+                        "BLOCKED: calibration-normalized mapping requires non-zero "
+                        f"ranges for {source} -> {destination}."
+                    ),
+                )
+            raw_fraction = (leader_pose_rad[source] - leader_lower) / leader_span
+            fraction = min(1.0, max(0.0, raw_fraction))
+            if abs(fraction - raw_fraction) > 1e-9 and destination not in clamped:
+                clamped.append(destination)
+            mapped_source = follower_lower + fraction * follower_span
+            normalized_applied.append(destination)
+        desired = mapped_source * (1.0 if scale is None else scale) + math.radians(0.0 if offset is None else offset)
         bounded = desired if tracking_mode == "direct" else min(
             follower_pose_rad[destination] + max_step,
             max(follower_pose_rad[destination] - max_step, desired),
@@ -630,7 +680,7 @@ def _leader_follower_step(item: dict[str, Any], ctx: dict[str, Any]) -> dict[str
         if destination in limits:
             lower, upper = limits[destination]
             limited = min(upper, max(lower, bounded))
-            if abs(limited - desired) > 1e-9:
+            if abs(limited - desired) > 1e-9 and destination not in clamped:
                 clamped.append(destination)
             bounded = limited
         target_rad[destination] = bounded
@@ -695,6 +745,7 @@ def _leader_follower_step(item: dict[str, Any], ctx: dict[str, Any]) -> dict[str
         "live": True,
         "commanded": commanded,
         "clamped": list(clamped),
+        "normalized_joints": list(dict.fromkeys(normalized_applied)),
         "leader_hardware_id": (
             leader_id
             or (
@@ -712,7 +763,11 @@ def _leader_follower_step(item: dict[str, Any], ctx: dict[str, Any]) -> dict[str
         "follower_calibration_path": str(follower_driver.get("calibration_path") or ""),
     }
     report = (
-        f"Direct-following {len(target)} joint(s) from the live leader pose." if commanded and tracking_mode == "direct"
+        (
+            f"Calibration-normalized {len(set(normalized_applied))} range joint(s); "
+            f"direct-following {len(target)} joint(s) from the live leader pose."
+        ) if commanded and tracking_mode == "direct" and normalized_applied
+        else f"Direct-following {len(target)} joint(s) from the live leader pose." if commanded and tracking_mode == "direct"
         else f"Following {len(target)} joint(s) at bounded targets." if commanded
         else f"Previewing {len(target)} mapped joint(s); set armed=true to move follower." if not armed
         else "Leader and follower are within the deadband."
