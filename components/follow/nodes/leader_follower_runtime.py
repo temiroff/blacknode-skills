@@ -246,7 +246,13 @@ def _leader_follower_result(
     follower_pose = dict(follower_pose or {})
     target = dict(target or {})
     clamped = list(clamped or [])
-    state = "ARMED / FOLLOWING" if armed and commanded else "ARMED / WAITING" if armed else "PREVIEW / DISARMED"
+    state = (
+        "FOLLOWER ARMED / FOLLOWING"
+        if armed and commanded
+        else "FOLLOWER ARMED / WAITING"
+        if armed
+        else "FOLLOWER DISARMED"
+    )
     accent = "#22c55e" if armed and live else "#f59e0b"
     names = list(target or leader_pose)
     display_names = names
@@ -270,8 +276,8 @@ def _leader_follower_result(
 <rect width="840" height="{svg_height}" rx="18" fill="#0b1020"/>
 <rect x="20" y="16" width="800" height="78" rx="16" fill="#172033" stroke="{accent}" stroke-width="2"/>
 <text x="44" y="64" fill="#f8fafc" font-family="Arial,sans-serif" font-size="22" font-weight="800">LEADER → FOLLOWER</text>
-<rect x="598" y="31" width="198" height="48" rx="24" fill="{accent}"/>
-<text x="697" y="61" text-anchor="middle" fill="#07111f" font-family="Arial,sans-serif" font-size="14" font-weight="900">{state}</text>
+<rect x="540" y="31" width="256" height="48" rx="24" fill="{accent}"/>
+<text x="668" y="61" text-anchor="middle" fill="#07111f" font-family="Arial,sans-serif" font-size="13" font-weight="900">{state}</text>
 <rect x="20" y="108" width="800" height="{table_height}" rx="16" fill="#172033"/>
 <text x="44" y="138" fill="#93a4b8" font-family="Arial,sans-serif" font-size="13" font-weight="700">JOINT</text>
 <text x="360" y="138" text-anchor="end" fill="#93a4b8" font-family="Arial,sans-serif" font-size="13" font-weight="700">LEADER</text>
@@ -282,6 +288,7 @@ def _leader_follower_result(
 </svg>'''
     summary = {
         "running": running, "live": live, "armed": armed, "commanded": commanded,
+        "armed_role": "follower",
         "leader_pose": leader_pose, "follower_pose": follower_pose, "target": target,
         "joints": names, "clamped": clamped, "report": report,
     }
@@ -463,15 +470,43 @@ def _leader_follower_step(item: dict[str, Any], ctx: dict[str, Any]) -> dict[str
         str(follower.get("command_topic") or "/follower/joint_commands"),
         str(follower.get("config_topic") or "/follower/joint_config"),
     )
+    leader_control_topic = str(
+        leader.get("control_topic")
+        or ctx.get("leader_control_topic")
+        or "/leader/robot_control"
+    )
+    follower_control_topic = str(
+        follower.get("control_topic")
+        or ctx.get("follower_control_topic")
+        or "/follower/robot_control"
+    )
+    control_endpoint_collides = (
+        not remote_leader
+        and leader_control_topic == follower_control_topic
+        and (
+            transport == "native"
+            or (
+                leader_host.strip().casefold() == follower_host.strip().casefold()
+                and leader_port == follower_port
+            )
+        )
+    )
+    if control_endpoint_collides:
+        item["follower_control"] = None
+        return _leader_follower_result(
+            running=True,
+            armed=False,
+            report=(
+                "BLOCKED: follower torque control resolves to the leader control "
+                "endpoint; commands suppressed. Assign distinct leader and follower "
+                "control topics before arming."
+            ),
+        )
     item["follower_control"] = {
         "transport": transport,
         "host": follower_host,
         "port": follower_port,
-        "topic": str(
-            follower.get("control_topic")
-            or ctx.get("follower_control_topic")
-            or "/follower/robot_control"
-        ),
+        "topic": follower_control_topic,
     }
     leader_signature = (
         (leader_host, leader_port, *leader_topics)

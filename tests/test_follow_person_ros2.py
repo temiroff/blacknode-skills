@@ -87,7 +87,32 @@ def test_leader_follower_dashboard_lists_every_joint_without_status_footer():
     assert "joint_7" in svg
     assert "additional mapped joint" not in svg
     assert "This status belongs" not in svg
+    assert "FOLLOWER DISARMED" in svg
+    assert result["summary"]["armed_role"] == "follower"
     assert 'height="491" viewBox="0 0 840 491"' in svg
+
+
+def test_leader_follower_blocks_colliding_local_torque_control_endpoints(monkeypatch):
+    monkeypatch.setattr(
+        leader_follower_runtime,
+        "_resolve_transport",
+        lambda ctx: "native",
+    )
+    result = leader_follower_runtime._leader_follower_step({}, {
+        "armed": True,
+        "leader_robot": {
+            "control_topic": "/shared/robot_control",
+            "driver": {"hardware_id": "LEADER", "calibration_path": "leader.json"},
+        },
+        "follower_robot": {
+            "control_topic": "/shared/robot_control",
+            "driver": {"hardware_id": "FOLLOWER", "calibration_path": "follower.json"},
+        },
+    })
+
+    assert result["armed"] is False
+    assert result["commanded"] is False
+    assert "resolves to the leader control endpoint" in result["report"]
 
 
 def test_managed_leader_subscription_exposes_a_fresh_stream(monkeypatch):
