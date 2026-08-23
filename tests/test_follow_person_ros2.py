@@ -89,7 +89,8 @@ def test_leader_follower_dashboard_lists_every_joint_without_status_footer():
     assert "This status belongs" not in svg
     assert "FOLLOWER DISARMED" in svg
     assert result["summary"]["armed_role"] == "follower"
-    assert 'height="491" viewBox="0 0 840 491"' in svg
+    assert 'height="357" viewBox="0 0 840 357"' in svg
+    assert 'y="10" width="800" height="46"' in svg
 
 
 def test_leader_follower_blocks_colliding_local_torque_control_endpoints(monkeypatch):

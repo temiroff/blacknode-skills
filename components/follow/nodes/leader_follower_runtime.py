@@ -256,10 +256,10 @@ def _leader_follower_result(
     accent = "#22c55e" if armed and live else "#f59e0b"
     names = list(target or leader_pose)
     display_names = names
-    row_start = 179
-    row_gap = 38
-    table_height = 63 + max(1, len(display_names)) * row_gap
-    svg_height = 108 + table_height + 16
+    row_start = 119
+    row_gap = 30
+    table_height = 45 + max(1, len(display_names)) * row_gap
+    svg_height = 64 + table_height + 8
     rows = []
     for index, name in enumerate(display_names):
         y = row_start + index * row_gap
@@ -274,17 +274,17 @@ def _leader_follower_result(
         )
     svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="840" height="{svg_height}" viewBox="0 0 840 {svg_height}">
 <rect width="840" height="{svg_height}" rx="18" fill="#0b1020"/>
-<rect x="20" y="16" width="800" height="78" rx="16" fill="#172033" stroke="{accent}" stroke-width="2"/>
-<text x="44" y="64" fill="#f8fafc" font-family="Arial,sans-serif" font-size="22" font-weight="800">LEADER → FOLLOWER</text>
-<rect x="540" y="31" width="256" height="48" rx="24" fill="{accent}"/>
-<text x="668" y="61" text-anchor="middle" fill="#07111f" font-family="Arial,sans-serif" font-size="13" font-weight="900">{state}</text>
-<rect x="20" y="108" width="800" height="{table_height}" rx="16" fill="#172033"/>
-<text x="44" y="138" fill="#93a4b8" font-family="Arial,sans-serif" font-size="13" font-weight="700">JOINT</text>
-<text x="360" y="138" text-anchor="end" fill="#93a4b8" font-family="Arial,sans-serif" font-size="13" font-weight="700">LEADER</text>
-<text x="570" y="138" text-anchor="end" fill="#93a4b8" font-family="Arial,sans-serif" font-size="13" font-weight="700">SAFE TARGET</text>
-<text x="796" y="138" text-anchor="end" fill="#93a4b8" font-family="Arial,sans-serif" font-size="13" font-weight="700">FOLLOWER</text>
-<line x1="44" y1="151" x2="796" y2="151" stroke="#334155"/>
-{''.join(rows) if rows else '<text x="44" y="179" fill="#f59e0b" font-family="Arial,sans-serif" font-size="16">Waiting for both robot joint streams…</text>'}
+<rect x="20" y="10" width="800" height="46" rx="11" fill="#172033" stroke="{accent}" stroke-width="2"/>
+<text x="36" y="39" fill="#f8fafc" font-family="Arial,sans-serif" font-size="16" font-weight="800">LEADER → FOLLOWER</text>
+<rect x="600" y="18" width="202" height="30" rx="15" fill="{accent}"/>
+<text x="701" y="38" text-anchor="middle" fill="#07111f" font-family="Arial,sans-serif" font-size="11" font-weight="900">{state}</text>
+<rect x="20" y="64" width="800" height="{table_height}" rx="11" fill="#172033"/>
+<text x="36" y="88" fill="#93a4b8" font-family="Arial,sans-serif" font-size="11" font-weight="700">JOINT</text>
+<text x="360" y="88" text-anchor="end" fill="#93a4b8" font-family="Arial,sans-serif" font-size="11" font-weight="700">LEADER</text>
+<text x="570" y="88" text-anchor="end" fill="#93a4b8" font-family="Arial,sans-serif" font-size="11" font-weight="700">SAFE TARGET</text>
+<text x="804" y="88" text-anchor="end" fill="#93a4b8" font-family="Arial,sans-serif" font-size="11" font-weight="700">FOLLOWER</text>
+<line x1="36" y1="99" x2="804" y2="99" stroke="#334155"/>
+{''.join(rows) if rows else '<text x="36" y="119" fill="#f59e0b" font-family="Arial,sans-serif" font-size="14">Waiting for both robot joint streams…</text>'}
 </svg>'''
     summary = {
         "running": running, "live": live, "armed": armed, "commanded": commanded,
