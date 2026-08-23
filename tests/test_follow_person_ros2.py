@@ -6,6 +6,7 @@ extracting follow-target/leader-follower behavior into this adapter).
 """
 from __future__ import annotations
 
+import base64
 import json
 import math
 import threading
@@ -66,6 +67,27 @@ def test_follow_person_ros2_nodes_registered_with_category():
         "ROS2FollowerJointPublisher",
     ):
         assert legacy_name not in _NODE_REGISTRY
+
+
+def test_leader_follower_dashboard_lists_every_joint_without_status_footer():
+    joints = {f"joint_{index}": float(index) for index in range(8)}
+    result = leader_follower_runtime._leader_follower_result(
+        running=True,
+        live=True,
+        leader_pose=joints,
+        follower_pose=joints,
+        target=joints,
+        report="This status belongs in the operator Activity panel.",
+    )
+    encoded = result["dashboard"].split(",", 1)[1]
+    svg = base64.b64decode(encoded).decode("utf-8")
+
+    assert result["joint_count"] == 8
+    assert "joint_0" in svg
+    assert "joint_7" in svg
+    assert "additional mapped joint" not in svg
+    assert "This status belongs" not in svg
+    assert 'height="491" viewBox="0 0 840 491"' in svg
 
 
 def test_managed_leader_subscription_exposes_a_fresh_stream(monkeypatch):

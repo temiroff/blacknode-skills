@@ -1,6 +1,13 @@
 # Follow
 
-Component of `blacknode-skills`.
+The Follow component provides reusable visual-follow and calibrated
+leader/follower skills. Leader/follower motion remains disarmed until the
+operator authorizes it and the owning controller validates calibration,
+freshness, limits, and released-leader state.
+
+Its operator dashboard renders every mapped joint in a compact table. The
+Blacknode operator panel limits the dashboard height and scrolls the joint
+table vertically when the available window cannot show every row.
 
 Node sources for this component belong in this folder. Until they move here,
 nodes claim the component inline:
