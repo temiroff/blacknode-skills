@@ -1370,6 +1370,63 @@ def test_leader_follower_live_service_updates_and_stops(monkeypatch):
         leader_follower_runtime.stop_leader_follower_services()
 
 
+def test_leader_follower_direct_control_requires_a_ready_live_service(monkeypatch):
+    called = threading.Event()
+
+    def waiting_step(item, ctx):
+        called.set()
+        return leader_follower_runtime._leader_follower_result(
+            running=True,
+            live=False,
+            armed=bool(ctx.get("armed")),
+            report="WAITING: follower stream is starting.",
+        )
+
+    monkeypatch.setattr(leader_follower_runtime, "_leader_follower_step", waiting_step)
+    leader_follower_runtime.stop_leader_follower_services()
+    try:
+        _NODE_REGISTRY["ROS2LeaderFollower"]({
+            "action": "start",
+            "run_id": "test_direct_control",
+            "loop_hz": 20.0,
+            "armed": False,
+        })
+        assert called.wait(1.0)
+
+        blocked = leader_follower_runtime.control_leader_follower(
+            "test_direct_control", "arm",
+        )
+        assert blocked["ok"] is False
+        assert blocked["armed"] is False
+
+        with leader_follower_runtime._leader_follower_lock:
+            item = leader_follower_runtime._leader_follower_runs["test_direct_control"]
+            item["last"] = leader_follower_runtime._leader_follower_result(
+                running=True,
+                live=True,
+                armed=False,
+                report="Previewing mapped joints.",
+            )
+        armed = leader_follower_runtime.control_leader_follower(
+            "test_direct_control", "arm",
+        )
+        assert armed["ok"] is True
+        assert armed["armed"] is True
+
+        monkeypatch.setattr(
+            leader_follower_runtime,
+            "_request_follower_torque",
+            lambda item, enabled, force=False: {"ok": True},
+        )
+        disarmed = leader_follower_runtime.control_leader_follower(
+            "test_direct_control", "disarm",
+        )
+        assert disarmed["ok"] is True
+        assert disarmed["armed"] is False
+    finally:
+        leader_follower_runtime.stop_leader_follower_services()
+
+
 def test_leader_follower_remote_control_is_explicit_and_scoped():
     run_id = "SO Arm Follower"
     item = {"ctx": {"armed": False}}

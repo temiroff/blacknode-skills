@@ -348,6 +348,63 @@ def update_leader_follower_config(run_id: str, values: dict[str, Any]) -> dict[s
     return {"ok": True, "report": f"updated leader-follower '{run_id}'"}
 
 
+def control_leader_follower(run_id: str, action: str) -> dict[str, Any]:
+    """Safely change authorization on an already-running follower service."""
+    requested = str(action or "").strip().lower()
+    if requested not in {"arm", "disarm", "status"}:
+        return {
+            "ok": False,
+            "report": "leader-follower control supports arm, disarm, or status",
+        }
+    with _leader_follower_lock:
+        item = _leader_follower_runs.get(run_id)
+        if item is None or item.get("thread") is None or not item["thread"].is_alive():
+            return {
+                "ok": False,
+                "report": (
+                    f"leader-follower '{run_id}' is not live; press Start live "
+                    "before changing follower motion"
+                ),
+            }
+        latest = dict(item.get("last") or {})
+        if requested == "arm":
+            report = str(latest.get("report") or "").strip()
+            if not bool(latest.get("live")) or report.upper().startswith("BLOCKED:"):
+                return {
+                    "ok": False,
+                    "running": True,
+                    "live": bool(latest.get("live")),
+                    "armed": False,
+                    "report": report or "Wait for both robot streams to become live before arming the follower.",
+                }
+            item["ctx"]["armed"] = True
+        elif requested == "disarm":
+            item["ctx"]["armed"] = False
+        armed = bool(item.get("ctx", {}).get("armed", False))
+        running = True
+        live = bool(latest.get("live"))
+    if requested == "disarm":
+        try:
+            _request_follower_torque(item, False, force=True)
+        except Exception:
+            # The worker and driver shutdown paths independently keep retrying
+            # the safer transition and verify the reported torque state.
+            pass
+    return {
+        "ok": True,
+        "running": running,
+        "live": live,
+        "armed": armed,
+        "report": (
+            "Follower motion authorized; waiting for torque confirmation."
+            if requested == "arm"
+            else "Follower motion disarmed; torque release requested."
+            if requested == "disarm"
+            else str(latest.get("report") or "Leader-follower service is live.")
+        ),
+    }
+
+
 def leader_follower_runtime_status() -> list[dict[str, Any]]:
     with _leader_follower_lock:
         return [
